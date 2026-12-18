@@ -1,7 +1,37 @@
 import type { Request, Response } from 'express';
 import type { AuthenticatedRequest } from '../../../common/middlewares/auth.middleware';
 import { dateField, fail, numberField, objectBody, stringField } from '../../../common/utils/api';
-import type { PlanInput, PlanRepository, WeekInput } from '../application/plan.repository';
+import type { PlanInput, PlanMilestoneInput, PlanRepository, WeekInput } from '../application/plan.repository';
+
+function parsePlanMilestone(input: unknown, partial = false): Partial<PlanMilestoneInput> {
+  const body = objectBody(input);
+  const result: Partial<PlanMilestoneInput> = {};
+  if (!partial || body.title !== undefined)
+    result.title = stringField(body, 'title', { required: true, max: 500 }) as string;
+  if (!partial || body.period !== undefined) {
+    const period = stringField(body, 'period', { required: true, max: 20 });
+    if (!['Monthly', 'Quarterly', 'Yearly', 'Custom'].includes(period as string))
+      fail(400, 'invalid_field', 'Invalid milestone period.');
+    result.period = period as PlanMilestoneInput['period'];
+  }
+  if (!partial || body.due !== undefined) {
+    result.due = stringField(body, 'due', { required: true, max: 10 }) as string;
+    dateField(result.due, 'due');
+  }
+  if (!partial || body.target !== undefined)
+    result.target = numberField(body, 'target', { required: true, min: 0.01, max: 1000000 });
+  if (body.current !== undefined)
+    result.current = numberField(body, 'current', { required: true, min: 0, max: 1000000 });
+  if (body.note !== undefined) result.note = stringField(body, 'note', { max: 5000 }) as string;
+  if (body.manualStatus !== undefined) {
+    const status = stringField(body, 'manualStatus', { nullable: true, max: 20 });
+    if (status !== null && !['To Do', 'In Progress', 'Completed', 'Failed'].includes(status as string))
+      fail(400, 'invalid_field', 'Invalid milestone status.');
+    result.manualStatus = status as PlanMilestoneInput['manualStatus'];
+  }
+  if (partial && !Object.keys(result).length) fail(400, 'empty_patch', 'Provide a field to update.');
+  return result;
+}
 
 function pagination(req: Request) {
   const page = Number(req.query.page ?? 1);
@@ -22,6 +52,12 @@ function parsePlan(input: unknown, partial = false): Partial<PlanInput> {
     if (!['In Progress', 'Completed', 'On Hold', 'Not Started'].includes(status as string))
       fail(400, 'invalid_field', 'status must be In Progress, Completed, On Hold, or Not Started.');
     result.status = status as PlanInput['status'];
+  }
+  if (body.manualStatus !== undefined) {
+    const status = stringField(body, 'manualStatus', { nullable: true, max: 20 });
+    if (status !== null && !['In Progress', 'Completed', 'On Hold', 'Not Started'].includes(status as string))
+      fail(400, 'invalid_field', 'Invalid manual plan status.');
+    result.manualStatus = status as PlanInput['manualStatus'];
   }
   for (const field of ['progress', 'weeks', 'tasks'] as const)
     if (has(field))
@@ -57,6 +93,38 @@ function parseWeek(input: unknown, partial = false): Partial<WeekInput> {
 export class PlanController {
   constructor(private readonly planRepository: PlanRepository) {}
 
+  async handleListPlanMilestones(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.json({ data: await this.planRepository.listPlanMilestones(req.userId, String(req.params.planId)) });
+  }
+  async handleListAllPlanMilestones(req: AuthenticatedRequest, res: Response): Promise<void> {
+    res.json({ data: await this.planRepository.listAllPlanMilestones(req.userId) });
+  }
+  async handleCreatePlanMilestone(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const input = parsePlanMilestone(req.body);
+    const item = await this.planRepository.createPlanMilestone(req.userId, String(req.params.planId), {
+      ...input,
+      current: 0,
+      note: input.note ?? '',
+      manualStatus: null,
+    } as PlanMilestoneInput);
+    res.status(201).json({ data: item });
+  }
+  async handleUpdatePlanMilestone(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const item = await this.planRepository.updatePlanMilestone(
+      req.userId,
+      String(req.params.planId),
+      String(req.params.id),
+      parsePlanMilestone(req.body, true)
+    );
+    if (!item) fail(404, 'not_found', 'Milestone was not found.');
+    res.json({ data: item });
+  }
+  async handleDeletePlanMilestone(req: AuthenticatedRequest, res: Response): Promise<void> {
+    if (!(await this.planRepository.deletePlanMilestone(req.userId, String(req.params.planId), String(req.params.id))))
+      fail(404, 'not_found', 'Milestone was not found.');
+    res.status(204).end();
+  }
+
   async handleListPlans(req: AuthenticatedRequest, res: Response): Promise<void> {
     const { page, limit } = pagination(req);
     res.json(await this.planRepository.listPlans(req.userId, page, limit));
@@ -66,6 +134,17 @@ export class PlanController {
     const item = await this.planRepository.findPlan(req.userId, String(req.params.id));
     if (!item) fail(404, 'not_found', 'Plan was not found.');
     res.json({ data: item });
+  }
+
+  async handleReorderPlan(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const body = objectBody(req.body);
+    const id = stringField(body, 'id', { required: true, max: 100 }) as string;
+    const targetId = stringField(body, 'targetId', { required: true, max: 100 }) as string;
+    const position = stringField(body, 'position', { required: true, max: 10 });
+    if (id === targetId || (position !== 'before' && position !== 'after'))
+      fail(400, 'invalid_order', 'Provide distinct plan IDs and a valid position.');
+    await this.planRepository.reorderPlan(req.userId, id, targetId, position as 'before' | 'after');
+    res.status(204).end();
   }
 
   async handleCreatePlan(req: AuthenticatedRequest, res: Response): Promise<void> {
@@ -89,7 +168,17 @@ export class PlanController {
     const { page, limit } = pagination(req);
     if (req.query.planId !== undefined && (typeof req.query.planId !== 'string' || !req.query.planId.trim()))
       fail(400, 'invalid_field', 'planId must be a non-empty string.');
-    res.json(await this.planRepository.listWeeks(req.userId, page, limit, req.query.planId as string | undefined));
+    if (req.query.order !== undefined && req.query.order !== 'newest')
+      fail(400, 'invalid_field', 'order must be newest.');
+    res.json(
+      await this.planRepository.listWeeks(
+        req.userId,
+        page,
+        limit,
+        req.query.planId as string | undefined,
+        req.query.order as 'newest' | undefined
+      )
+    );
   }
 
   async handleGetWeek(req: AuthenticatedRequest, res: Response): Promise<void> {

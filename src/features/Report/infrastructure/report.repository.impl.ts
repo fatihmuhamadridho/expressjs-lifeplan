@@ -9,6 +9,7 @@ import { calculateGoalProgress } from '../../Goal/application/goal-progress';
 type TaskData = Document & {
   userId: string;
   plan: string;
+  priority?: 'High' | 'Medium' | 'Low';
   due?: string | null;
   current: number;
   target: number;
@@ -43,20 +44,35 @@ export class ReportRepositoryImpl extends ReportRepository {
         .toArray(),
       loadWeekSchedules(this.database, userId),
     ]);
+    const now = Date.now();
     const counts = tasks.reduce(
       (result, task) => {
-        result[
-          taskStatus({
+        const status = calculateTaskStatus(
+          {
             ...task,
             effectiveDue: effectiveTaskDueDate(
               task.due,
               task.week ? schedules.get(task.plan)?.get(task.week)?.end : undefined
             ),
-          })
-        ] += 1;
+          },
+          now
+        );
+        result.byStatus[status] += 1;
+        if (status === 'Completed') result.completed += 1;
+        else if (status === 'Failed') result.failed += 1;
+        else {
+          result.active += 1;
+          if (task.priority && task.priority in result.activeByPriority) result.activeByPriority[task.priority] += 1;
+        }
         return result;
       },
-      { completed: 0, failed: 0, active: 0 }
+      {
+        completed: 0,
+        failed: 0,
+        active: 0,
+        byStatus: { 'To Do': 0, 'In Progress': 0, Completed: 0, Failed: 0 },
+        activeByPriority: { High: 0, Medium: 0, Low: 0 },
+      }
     );
     return {
       tasks: { total: tasks.length, ...counts },

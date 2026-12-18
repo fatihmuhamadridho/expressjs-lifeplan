@@ -18,6 +18,7 @@ export async function loadWeekSchedules(database: Db, userId: string) {
     if (!name) continue;
     if (!schedules.has(name)) schedules.set(name, new Map());
     schedules.get(name)!.set(week.week, week);
+    schedules.get(name)!.set(String(week._id), week);
   }
   return schedules;
 }

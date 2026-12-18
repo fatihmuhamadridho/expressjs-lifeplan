@@ -15,6 +15,7 @@ export type TaskInput = {
 export type Task = TaskInput & {
   id: string;
   effectiveDue?: string | null;
+  weekEnd?: string | null;
   status?: TaskStatus;
   reachedAt: string | null;
   createdAt: Date;
@@ -28,7 +29,7 @@ export abstract class TaskRepository {
     userId: string,
     page: number,
     limit: number,
-    filters?: { plan?: string; week?: string }
+    filters?: { plan?: string; week?: string; weekId?: string; goalId?: string; order?: 'week-desc' }
   ): Promise<TaskList>;
   abstract findById(userId: string, id: string): Promise<Task | null>;
   abstract create(userId: string, input: TaskInput): Promise<Task>;

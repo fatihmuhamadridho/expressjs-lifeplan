@@ -7,12 +7,36 @@ export function createPlanRouter(controller: PlanController, authorize: RequestH
   const router = Router();
   router.use(authorize);
   router.get(
+    '/milestones',
+    asyncRoute((req, res) => controller.handleListAllPlanMilestones(req as AuthenticatedRequest, res))
+  );
+  router.get(
     '/plans',
     asyncRoute((req, res) => controller.handleListPlans(req as AuthenticatedRequest, res))
   );
   router.post(
     '/plans',
     asyncRoute((req, res) => controller.handleCreatePlan(req as AuthenticatedRequest, res))
+  );
+  router.get(
+    '/plans/:planId/milestones',
+    asyncRoute((req, res) => controller.handleListPlanMilestones(req as AuthenticatedRequest, res))
+  );
+  router.post(
+    '/plans/:planId/milestones',
+    asyncRoute((req, res) => controller.handleCreatePlanMilestone(req as AuthenticatedRequest, res))
+  );
+  router.patch(
+    '/plans/:planId/milestones/:id',
+    asyncRoute((req, res) => controller.handleUpdatePlanMilestone(req as AuthenticatedRequest, res))
+  );
+  router.delete(
+    '/plans/:planId/milestones/:id',
+    asyncRoute((req, res) => controller.handleDeletePlanMilestone(req as AuthenticatedRequest, res))
+  );
+  router.post(
+    '/plans/reorder',
+    asyncRoute((req, res) => controller.handleReorderPlan(req as AuthenticatedRequest, res))
   );
   router.get(
     '/plans/:id',

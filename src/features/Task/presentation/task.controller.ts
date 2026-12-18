@@ -52,9 +52,20 @@ export class TaskController {
 
   async handleList(req: AuthenticatedRequest, res: Response): Promise<void> {
     const { page, limit } = pagination(req);
-    const filters: { plan?: string; week?: string } = {};
+    const filters: { plan?: string; week?: string; weekId?: string; goalId?: string; order?: 'week-desc' } = {};
     if (typeof req.query.plan === 'string') filters.plan = req.query.plan;
     if (typeof req.query.week === 'string') filters.week = req.query.week;
+    if (typeof req.query.weekId === 'string' && filters.week !== undefined) filters.weekId = req.query.weekId;
+    if (req.query.order !== undefined) {
+      if (req.query.order !== 'week-desc' || !filters.plan)
+        fail(400, 'invalid_field', 'week-desc order requires a plan.');
+      filters.order = 'week-desc';
+    }
+    if (req.query.goalId !== undefined) {
+      if (typeof req.query.goalId !== 'string' || !req.query.goalId.trim())
+        fail(400, 'invalid_field', 'goalId must be a non-empty string.');
+      filters.goalId = req.query.goalId as string;
+    }
     res.json(await this.taskRepository.list(req.userId, page, limit, filters));
   }
 

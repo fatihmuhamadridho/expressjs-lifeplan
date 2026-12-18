@@ -1,50 +1,50 @@
 import type { Db, Document } from 'mongodb';
-import type { Plan } from '../application/plan.repository';
+import type { Plan, PlanMilestone } from '../application/plan.repository';
 import type { Task } from '../../Task/application/task.repository';
-import { calculateTaskStatus, effectiveTaskDueDate } from '../../Task/application/task-status';
 import { loadWeekSchedules } from './week-schedules';
 
 export async function loadPlanProgress(database: Db, userId: string): Promise<Plan[]> {
-  const [plans, tasks, schedules] = await Promise.all([
+  const [plans, tasks, milestones, schedules] = await Promise.all([
     database
       .collection<Document & Omit<Plan, 'id'> & { _id: string; userId: string }>('plans')
       .find({ userId })
       .toArray(),
     database.collection<Document & Task & { userId: string }>('tasks').find({ userId }).toArray(),
+    database.collection<Document & PlanMilestone & { userId: string }>('plan_milestones').find({ userId }).toArray(),
     loadWeekSchedules(database, userId),
   ]);
-  const now = Date.now();
   return plans.map(({ _id, userId: _owner, ...plan }) => {
     const linkedTasks = tasks.filter((task) => task.plan === plan.name);
-    const amount = linkedTasks.reduce((sum, task) => {
-      const week = task.week ? schedules.get(plan.name)?.get(task.week) : undefined;
-      const status = calculateTaskStatus({ ...task, effectiveDue: effectiveTaskDueDate(task.due, week?.end) }, now);
-      const progress =
-        status === 'Completed'
+    const linkedMilestones = milestones.filter((milestone) => milestone.planId === _id);
+    const amount = linkedMilestones.reduce(
+      (sum, milestone) =>
+        sum +
+        (milestone.manualStatus === 'Completed'
           ? 100
-          : task.target > 0
-            ? Math.min(100, Math.max(0, (task.current / task.target) * 100))
-            : 0;
-      return sum + progress;
-    }, 0);
-    const progress = linkedTasks.length ? Math.round(amount / linkedTasks.length) : 0;
+          : milestone.target > 0
+            ? Math.min(100, Math.max(0, (milestone.current / milestone.target) * 100))
+            : 0),
+      0
+    );
+    const average = linkedMilestones.length ? amount / linkedMilestones.length : 0;
+    const progress = Math.round(average);
     const status =
-      plan.status === 'On Hold' || !linkedTasks.length
-        ? plan.status
-        : progress === 100
-          ? 'Completed'
-          : progress > 0
-            ? 'In Progress'
-            : plan.status === 'Completed'
-              ? 'Not Started'
-              : plan.status;
+      plan.manualStatus !== undefined && plan.manualStatus !== null
+        ? plan.manualStatus
+        : plan.manualStatus === undefined && plan.status === 'On Hold'
+          ? 'On Hold'
+          : average >= 100
+            ? 'Completed'
+            : average > 0
+              ? 'In Progress'
+              : 'Not Started';
     return {
       ...plan,
       id: _id,
       progress,
       status,
       tasks: linkedTasks.length,
-      weeks: schedules.get(plan.name)?.size ?? 0,
+      weeks: new Set(schedules.get(plan.name)?.values() ?? []).size,
     };
   });
 }

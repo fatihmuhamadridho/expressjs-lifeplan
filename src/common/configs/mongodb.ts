@@ -25,6 +25,7 @@ export async function ensureDatabaseIndexes(database: Db): Promise<void> {
       database.collection(name).createIndex({ userId: 1, createdAt: -1 })
     ),
     database.collection('visions').createIndex({ userId: 1 }, { unique: true }),
+    database.collection('plan_milestones').createIndex({ userId: 1, planId: 1, due: -1 }),
     database
       .collection('weeks')
       .createIndex(

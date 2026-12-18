@@ -4,7 +4,8 @@ import { TaskRepository, type Task, type TaskInput, type TaskList } from '../app
 import { calculateTaskStatus, effectiveTaskDueDate } from '../application/task-status';
 import { loadWeekSchedules } from '../../Plan/infrastructure/week-schedules';
 
-type TaskDocument = Document & Omit<Task, 'id' | 'status' | 'effectiveDue'> & { _id: string; userId: string };
+type TaskDocument = Document &
+  Omit<Task, 'id' | 'status' | 'effectiveDue' | 'weekEnd'> & { _id: string; userId: string };
 
 function mapTask(task: TaskDocument): Task {
   const { _id, userId: _owner, ...data } = task;
@@ -24,12 +25,11 @@ export class TaskRepositoryImpl extends TaskRepository {
     const schedules = await loadWeekSchedules(this.database, items[0].userId);
     const now = Date.now();
     return items.map((task) => {
+      const weekEnd = task.week ? (schedules.get(task.plan)?.get(task.week)?.end ?? null) : null;
       const mapped = {
         ...mapTask(task),
-        effectiveDue: effectiveTaskDueDate(
-          task.due,
-          task.week ? schedules.get(task.plan)?.get(task.week)?.end : undefined
-        ),
+        weekEnd,
+        effectiveDue: effectiveTaskDueDate(task.due, weekEnd),
       };
       return { ...mapped, status: calculateTaskStatus(mapped, now) };
     });
@@ -46,18 +46,73 @@ export class TaskRepositoryImpl extends TaskRepository {
     userId: string,
     page: number,
     limit: number,
-    filters: { plan?: string; week?: string } = {}
+    filters: { plan?: string; week?: string; weekId?: string; goalId?: string; order?: 'week-desc' } = {}
   ): Promise<TaskList> {
-    const query = { userId, ...filters };
-    const [items, totalItems] = await Promise.all([
-      this.tasks
-        .find(query)
-        .sort({ createdAt: -1, _id: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .toArray(),
-      this.tasks.countDocuments(query),
-    ]);
+    const { goalId, plan, week, weekId, order } = filters;
+    let planFilter: string | { $in: string[] } | undefined = plan;
+    if (goalId) {
+      const goal = await this.database
+        .collection<Document & { _id: string; userId: string; title: string }>('goals')
+        .findOne({ _id: goalId, userId });
+      if (!goal) throw new ApiError(404, 'goal_not_found', 'Goal was not found.');
+      const plans = await this.database
+        .collection<Document & { userId: string; goal: string; name: string }>('plans')
+        .find({ userId, goal: goal.title }, { projection: { name: 1 } })
+        .toArray();
+      const names = plans.map((item) => item.name);
+      planFilter = { $in: plan !== undefined ? names.filter((name) => name === plan) : names };
+    }
+    const query = {
+      userId,
+      ...(planFilter !== undefined ? { plan: planFilter } : {}),
+      ...(week !== undefined ? { week: weekId ? { $in: [week, weekId] } : week } : {}),
+    };
+    const planDoc =
+      order === 'week-desc'
+        ? await this.database
+            .collection<Document & { _id: string; userId: string; name: string }>('plans')
+            .findOne({ userId, name: plan })
+        : null;
+    const itemsQuery =
+      order === 'week-desc'
+        ? this.tasks
+            .aggregate<TaskDocument>(
+              [
+                { $match: query },
+                {
+                  $lookup: {
+                    from: 'weeks',
+                    let: { taskWeek: '$week' },
+                    pipeline: [
+                      {
+                        $match: {
+                          userId,
+                          planId: planDoc?._id ?? '',
+                          $expr: { $or: [{ $eq: ['$week', '$$taskWeek'] }, { $eq: ['$_id', '$$taskWeek'] }] },
+                        },
+                      },
+                      { $project: { week: 1 } },
+                      { $limit: 1 },
+                    ],
+                    as: '__matchingWeek',
+                  },
+                },
+                { $set: { __weekSort: { $ifNull: [{ $arrayElemAt: ['$__matchingWeek.week', 0] }, '$week'] } } },
+                { $sort: { __weekSort: -1, createdAt: -1, _id: -1 } },
+                { $skip: (page - 1) * limit },
+                { $limit: limit },
+                { $unset: ['__weekSort', '__matchingWeek'] },
+              ],
+              { collation: { locale: 'en', numericOrdering: true } }
+            )
+            .toArray()
+        : this.tasks
+            .find(query)
+            .sort({ createdAt: -1, _id: -1 })
+            .skip((page - 1) * limit)
+            .limit(limit)
+            .toArray();
+    const [items, totalItems] = await Promise.all([itemsQuery, this.tasks.countDocuments(query)]);
     return {
       data: await this.mapTasks(items),
       meta: { page, limit, totalItems, totalPages: Math.max(1, Math.ceil(totalItems / limit)) },

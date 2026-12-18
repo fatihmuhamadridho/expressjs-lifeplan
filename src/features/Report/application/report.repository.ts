@@ -1,5 +1,12 @@
 export type OverviewReport = {
-  tasks: { total: number; completed: number; failed: number; active: number };
+  tasks: {
+    total: number;
+    completed: number;
+    failed: number;
+    active: number;
+    byStatus: Record<'To Do' | 'In Progress' | 'Completed' | 'Failed', number>;
+    activeByPriority: Record<'High' | 'Medium' | 'Low', number>;
+  };
   plans: { total: number };
   goals: { total: number; averageProgress: number };
 };
