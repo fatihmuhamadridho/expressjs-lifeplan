@@ -6,6 +6,8 @@ import type { PlanInput, PlanMilestoneInput, PlanRepository, WeekInput } from '.
 function parsePlanMilestone(input: unknown, partial = false): Partial<PlanMilestoneInput> {
   const body = objectBody(input);
   const result: Partial<PlanMilestoneInput> = {};
+  if (partial && body.planId !== undefined)
+    result.planId = stringField(body, 'planId', { required: true, max: 100 }) as string;
   if (!partial || body.title !== undefined)
     result.title = stringField(body, 'title', { required: true, max: 500 }) as string;
   if (!partial || body.period !== undefined) {
@@ -22,6 +24,8 @@ function parsePlanMilestone(input: unknown, partial = false): Partial<PlanMilest
     result.target = numberField(body, 'target', { required: true, min: 0.01, max: 1000000 });
   if (body.current !== undefined)
     result.current = numberField(body, 'current', { required: true, min: 0, max: 1000000 });
+  if (body.successThreshold !== undefined)
+    result.successThreshold = numberField(body, 'successThreshold', { required: true, min: 0, max: 100 });
   if (body.note !== undefined) result.note = stringField(body, 'note', { max: 5000 }) as string;
   if (body.manualStatus !== undefined) {
     const status = stringField(body, 'manualStatus', { nullable: true, max: 20 });
@@ -124,6 +128,7 @@ export class PlanController {
     const item = await this.planRepository.createPlanMilestone(req.userId, String(req.params.planId), {
       ...input,
       current: 0,
+      successThreshold: input.successThreshold ?? 40,
       note: input.note ?? '',
       manualStatus: null,
     } as PlanMilestoneInput);

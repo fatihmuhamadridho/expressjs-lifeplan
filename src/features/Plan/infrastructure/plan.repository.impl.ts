@@ -214,6 +214,8 @@ export class PlanRepositoryImpl extends PlanRepository {
     const collection = this.database.collection<PlanMilestoneDocument>('plan_milestones');
     const existing = await collection.findOne({ _id: id, userId, planId });
     if (!existing) return null;
+    if (input.planId && !(await this.plans.findOne({ userId, _id: input.planId })))
+      throw new ApiError(404, 'plan_not_found', 'Plan was not found.');
     validateMilestonePeriod(input.period ?? existing.period, input.due ?? existing.due);
     const item = await collection.findOneAndUpdate(
       { _id: id, userId, planId },

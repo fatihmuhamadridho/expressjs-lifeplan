@@ -19,11 +19,13 @@ export type Week = WeekInput & {
   completedTaskCount?: number;
 };
 export type PlanMilestoneInput = {
+  planId?: string;
   title: string;
   period: 'Monthly' | 'Quarterly' | 'Yearly' | 'Custom';
   due: string;
   target: number;
   current: number;
+  successThreshold?: number;
   note: string;
   manualStatus: 'To Do' | 'In Progress' | 'Completed' | 'Failed' | null;
 };
