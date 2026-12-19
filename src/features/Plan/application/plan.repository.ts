@@ -9,7 +9,7 @@ export type PlanInput = {
   status: 'In Progress' | 'Completed' | 'On Hold' | 'Not Started';
   manualStatus?: 'In Progress' | 'Completed' | 'On Hold' | 'Not Started' | null;
 };
-export type Plan = PlanInput & { id: string; createdAt: Date; updatedAt: Date };
+export type Plan = PlanInput & { id: string; createdAt: Date; updatedAt: Date; milestoneCount?: number };
 export type WeekInput = { planId: string; week: string; start: string; end: string };
 export type Week = WeekInput & {
   id: string;

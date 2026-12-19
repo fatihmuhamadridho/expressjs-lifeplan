@@ -43,6 +43,7 @@ export async function loadPlanProgress(database: Db, userId: string): Promise<Pl
       id: _id,
       progress,
       status,
+      milestoneCount: linkedMilestones.length,
       tasks: linkedTasks.length,
       weeks: new Set(schedules.get(plan.name)?.values() ?? []).size,
     };

@@ -5,7 +5,7 @@ import { calculateTaskStatus, effectiveTaskDueDate } from '../application/task-s
 import { loadWeekSchedules } from '../../Plan/infrastructure/week-schedules';
 
 type TaskDocument = Document &
-  Omit<Task, 'id' | 'status' | 'effectiveDue' | 'weekEnd'> & { _id: string; userId: string };
+  Omit<Task, 'id' | 'status' | 'effectiveDue' | 'weekStart' | 'weekEnd'> & { _id: string; userId: string };
 type TaskOrder = Document & { _id: string; ids: string[]; version: number };
 
 function mapTask(task: TaskDocument): Task {
@@ -55,9 +55,11 @@ export class TaskRepositoryImpl extends TaskRepository {
     const schedules = await loadWeekSchedules(this.database, items[0].userId);
     const now = Date.now();
     return items.map((task) => {
-      const weekEnd = task.week ? (schedules.get(task.plan)?.get(task.week)?.end ?? null) : null;
+      const schedule = task.week ? schedules.get(task.plan)?.get(task.week) : undefined;
+      const weekEnd = schedule?.end ?? null;
       const mapped = {
         ...mapTask(task),
+        weekStart: schedule?.start ?? null,
         weekEnd,
         effectiveDue: effectiveTaskDueDate(task.due, weekEnd),
       };
@@ -103,8 +105,7 @@ export class TaskRepositoryImpl extends TaskRepository {
             .collection<Document & { _id: string; userId: string; name: string }>('plans')
             .findOne({ userId, name: plan })
         : null;
-    const taskOrder =
-      order === 'week-desc' ? null : await this.database.collection<TaskOrder>('task_orders').findOne({ _id: userId });
+    const taskOrder = await this.database.collection<TaskOrder>('task_orders').findOne({ _id: userId });
     const itemsQuery =
       order === 'week-desc'
         ? this.tasks
@@ -129,11 +130,14 @@ export class TaskRepositoryImpl extends TaskRepository {
                     as: '__matchingWeek',
                   },
                 },
-                { $set: { __weekSort: { $ifNull: [{ $arrayElemAt: ['$__matchingWeek.week', 0] }, '$week'] } } },
-                { $sort: { __weekSort: -1, createdAt: -1, _id: -1 } },
+                { $set: {
+                  __weekSort: { $ifNull: [{ $arrayElemAt: ['$__matchingWeek.week', 0] }, '$week'] },
+                  __taskOrder: { $indexOfArray: [taskOrder?.ids ?? [], '$_id'] },
+                } },
+                { $sort: { __weekSort: -1, __taskOrder: 1, createdAt: -1, _id: -1 } },
                 { $skip: (page - 1) * limit },
                 { $limit: limit },
-                { $unset: ['__weekSort', '__matchingWeek'] },
+                { $unset: ['__weekSort', '__matchingWeek', '__taskOrder'] },
               ],
               { collation: { locale: 'en', numericOrdering: true } }
             )

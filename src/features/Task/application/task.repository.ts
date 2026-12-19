@@ -15,6 +15,7 @@ export type TaskInput = {
 export type Task = TaskInput & {
   id: string;
   effectiveDue?: string | null;
+  weekStart?: string | null;
   weekEnd?: string | null;
   status?: TaskStatus;
   reachedAt: string | null;
