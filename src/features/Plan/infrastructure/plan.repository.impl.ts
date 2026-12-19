@@ -82,21 +82,109 @@ export class PlanRepositoryImpl extends PlanRepository {
   async listPlanMilestones(userId: string, planId: string): Promise<PlanMilestone[]> {
     if (!(await this.plans.findOne({ userId, _id: planId })))
       throw new ApiError(404, 'plan_not_found', 'Plan was not found.');
-    const items = await this.database
-      .collection<PlanMilestoneDocument>('plan_milestones')
-      .find({ userId, planId })
-      .sort({ due: -1, createdAt: 1, _id: 1 })
-      .toArray();
+    const items = (await this.orderedMilestones(userId)).filter((item) => item.planId === planId);
     return items.map(({ _id, userId: _owner, ...item }) => ({ ...item, id: _id, status: milestoneStatus(item) }));
   }
 
   async listAllPlanMilestones(userId: string): Promise<PlanMilestone[]> {
-    const items = await this.database
-      .collection<PlanMilestoneDocument>('plan_milestones')
-      .find({ userId })
-      .sort({ due: -1, createdAt: 1, _id: 1 })
-      .toArray();
+    const items = await this.orderedMilestones(userId);
     return items.map(({ _id, userId: _owner, ...item }) => ({ ...item, id: _id, status: milestoneStatus(item) }));
+  }
+
+  private async orderedMilestones(userId: string): Promise<PlanMilestoneDocument[]> {
+    const [items, order, periodOrder] = await Promise.all([
+      this.database
+        .collection<PlanMilestoneDocument>('plan_milestones')
+        .find({ userId })
+        .sort({ due: -1, createdAt: 1, _id: 1 })
+        .toArray(),
+      this.database.collection<PlanOrder>('plan_milestone_orders').findOne({ _id: userId }),
+      this.database.collection<PlanOrder>('plan_milestone_period_orders').findOne({ _id: userId }),
+    ]);
+    const ranks = new Map((order?.ids ?? []).map((id, index) => [id, index]));
+    const groups = new Map<string, PlanMilestoneDocument[]>();
+    for (const item of items) {
+      const key = `${item.period}|${item.due}`;
+      const group = groups.get(key) ?? [];
+      group.push(item);
+      groups.set(key, group);
+    }
+    for (const group of groups.values())
+      group.sort(
+        (a, b) => (ranks.get(a._id) ?? Number.MAX_SAFE_INTEGER) - (ranks.get(b._id) ?? Number.MAX_SAFE_INTEGER)
+      );
+    const periodRanks = new Map((periodOrder?.ids ?? []).map((id, index) => [id, index]));
+    return [...groups.entries()]
+      .sort(
+        ([a], [b]) => (periodRanks.get(a) ?? Number.MAX_SAFE_INTEGER) - (periodRanks.get(b) ?? Number.MAX_SAFE_INTEGER)
+      )
+      .flatMap(([, group]) => group);
+  }
+
+  async reorderMilestonePeriod(
+    userId: string,
+    id: string,
+    targetId: string,
+    position: 'before' | 'after'
+  ): Promise<void> {
+    const orders = this.database.collection<PlanOrder>('plan_milestone_period_orders');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const order = await orders.findOne({ _id: userId });
+      const items = await this.orderedMilestones(userId);
+      const source = items.find((item) => item._id === id);
+      const target = items.find((item) => item._id === targetId);
+      if (!source || !target) throw new ApiError(404, 'milestone_not_found', 'One or both milestones were not found.');
+      const sourceKey = `${source.period}|${source.due}`;
+      const targetKey = `${target.period}|${target.due}`;
+      if (sourceKey === targetKey) throw new ApiError(400, 'invalid_order', 'Select two different periods.');
+      const ids = [...new Set(items.map((item) => `${item.period}|${item.due}`))].filter((key) => key !== sourceKey);
+      ids.splice(ids.indexOf(targetKey) + (position === 'after' ? 1 : 0), 0, sourceKey);
+      if (order) {
+        const result = await orders.updateOne(
+          { _id: userId, version: order.version },
+          { $set: { ids }, $inc: { version: 1 } }
+        );
+        if (result.modifiedCount) return;
+      } else {
+        try {
+          await orders.insertOne({ _id: userId, ids, version: 1 });
+          return;
+        } catch (error) {
+          if ((error as { code?: number }).code !== 11000) throw error;
+        }
+      }
+    }
+    throw new ApiError(409, 'order_conflict', 'Period order changed. Please try again.');
+  }
+
+  async reorderMilestone(userId: string, id: string, targetId: string, position: 'before' | 'after'): Promise<void> {
+    const orders = this.database.collection<PlanOrder>('plan_milestone_orders');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const order = await orders.findOne({ _id: userId });
+      const items = await this.orderedMilestones(userId);
+      const source = items.find((item) => item._id === id);
+      const target = items.find((item) => item._id === targetId);
+      if (!source || !target) throw new ApiError(404, 'milestone_not_found', 'One or both milestones were not found.');
+      if (source.period !== target.period || source.due !== target.due)
+        throw new ApiError(400, 'invalid_order', 'Milestones must belong to the same period.');
+      const ids = items.map((item) => item._id).filter((itemId) => itemId !== id);
+      ids.splice(ids.indexOf(targetId) + (position === 'after' ? 1 : 0), 0, id);
+      if (order) {
+        const result = await orders.updateOne(
+          { _id: userId, version: order.version },
+          { $set: { ids }, $inc: { version: 1 } }
+        );
+        if (result.modifiedCount) return;
+      } else {
+        try {
+          await orders.insertOne({ _id: userId, ids, version: 1 });
+          return;
+        } catch (error) {
+          if ((error as { code?: number }).code !== 11000) throw error;
+        }
+      }
+    }
+    throw new ApiError(409, 'order_conflict', 'Milestone order changed. Please try again.');
   }
 
   async createPlanMilestone(userId: string, planId: string, input: PlanMilestoneInput): Promise<PlanMilestone> {

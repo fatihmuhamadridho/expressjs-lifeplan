@@ -6,6 +6,7 @@ import { loadWeekSchedules } from '../../Plan/infrastructure/week-schedules';
 
 type TaskDocument = Document &
   Omit<Task, 'id' | 'status' | 'effectiveDue' | 'weekEnd'> & { _id: string; userId: string };
+type TaskOrder = Document & { _id: string; ids: string[]; version: number };
 
 function mapTask(task: TaskDocument): Task {
   const { _id, userId: _owner, ...data } = task;
@@ -18,6 +19,35 @@ export class TaskRepositoryImpl extends TaskRepository {
   constructor(private readonly database: Db) {
     super();
     this.tasks = database.collection<TaskDocument>('tasks');
+  }
+
+  async reorder(userId: string, id: string, targetId: string, position: 'before' | 'after'): Promise<void> {
+    const orders = this.database.collection<TaskOrder>('task_orders');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const order = await orders.findOne({ _id: userId });
+      const items = await this.tasks.find({ userId }).sort({ createdAt: -1, _id: -1 }).toArray();
+      const ranks = new Map((order?.ids ?? []).map((itemId, index) => [itemId, index]));
+      items.sort((a, b) => (ranks.get(a._id) ?? -1) - (ranks.get(b._id) ?? -1));
+      if (!items.some((item) => item._id === id) || !items.some((item) => item._id === targetId))
+        throw new ApiError(404, 'task_not_found', 'One or both tasks were not found.');
+      const ids = items.map((item) => item._id).filter((itemId) => itemId !== id);
+      ids.splice(ids.indexOf(targetId) + (position === 'after' ? 1 : 0), 0, id);
+      if (order) {
+        const result = await orders.updateOne(
+          { _id: userId, version: order.version },
+          { $set: { ids }, $inc: { version: 1 } }
+        );
+        if (result.modifiedCount) return;
+      } else {
+        try {
+          await orders.insertOne({ _id: userId, ids, version: 1 });
+          return;
+        } catch (error) {
+          if ((error as { code?: number }).code !== 11000) throw error;
+        }
+      }
+    }
+    throw new ApiError(409, 'order_conflict', 'Task order changed. Please try again.');
   }
 
   private async mapTasks(items: TaskDocument[]): Promise<Task[]> {
@@ -73,6 +103,8 @@ export class TaskRepositoryImpl extends TaskRepository {
             .collection<Document & { _id: string; userId: string; name: string }>('plans')
             .findOne({ userId, name: plan })
         : null;
+    const taskOrder =
+      order === 'week-desc' ? null : await this.database.collection<TaskOrder>('task_orders').findOne({ _id: userId });
     const itemsQuery =
       order === 'week-desc'
         ? this.tasks
@@ -106,12 +138,23 @@ export class TaskRepositoryImpl extends TaskRepository {
               { collation: { locale: 'en', numericOrdering: true } }
             )
             .toArray()
-        : this.tasks
-            .find(query)
-            .sort({ createdAt: -1, _id: -1 })
-            .skip((page - 1) * limit)
-            .limit(limit)
-            .toArray();
+        : taskOrder
+          ? this.tasks
+              .aggregate<TaskDocument>([
+                { $match: query },
+                { $set: { __taskOrder: { $indexOfArray: [taskOrder.ids, '$_id'] } } },
+                { $sort: { __taskOrder: 1, createdAt: -1, _id: -1 } },
+                { $skip: (page - 1) * limit },
+                { $limit: limit },
+                { $unset: '__taskOrder' },
+              ])
+              .toArray()
+          : this.tasks
+              .find(query)
+              .sort({ createdAt: -1, _id: -1 })
+              .skip((page - 1) * limit)
+              .limit(limit)
+              .toArray();
     const [items, totalItems] = await Promise.all([itemsQuery, this.tasks.countDocuments(query)]);
     return {
       data: await this.mapTasks(items),

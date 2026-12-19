@@ -14,6 +14,10 @@ export function createGoalRouter(controller: GoalController, authorize: RequestH
     '/goals',
     asyncRoute((req, res) => controller.handleCreate(req as AuthenticatedRequest, res))
   );
+  router.post(
+    '/goals/reorder',
+    asyncRoute((req, res) => controller.handleReorder(req as AuthenticatedRequest, res))
+  );
   router.get(
     '/goals/:id',
     asyncRoute((req, res) => controller.handleGet(req as AuthenticatedRequest, res))

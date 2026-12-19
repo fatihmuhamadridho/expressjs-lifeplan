@@ -14,6 +14,10 @@ export function createTaskRouter(controller: TaskController, authorize: RequestH
     '/tasks',
     asyncRoute((req, res) => controller.handleCreate(req as AuthenticatedRequest, res))
   );
+  router.post(
+    '/tasks/reorder',
+    asyncRoute((req, res) => controller.handleReorder(req as AuthenticatedRequest, res))
+  );
   router.get(
     '/tasks/:id',
     asyncRoute((req, res) => controller.handleGet(req as AuthenticatedRequest, res))

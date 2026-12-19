@@ -12,6 +12,7 @@ export type Milestone = MilestoneInput & { id: string; createdAt: Date; updatedA
 export type GoalList = { data: Goal[]; meta: { page: number; limit: number; totalItems: number; totalPages: number } };
 
 export abstract class GoalRepository {
+  abstract reorder(userId: string, id: string, targetId: string, position: 'before' | 'after'): Promise<void>;
   abstract list(userId: string, page: number, limit: number, archived?: boolean): Promise<GoalList>;
   abstract findById(userId: string, id: string): Promise<Goal | null>;
   abstract create(userId: string, input: GoalInput): Promise<Goal>;

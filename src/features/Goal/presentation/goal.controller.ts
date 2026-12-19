@@ -48,6 +48,17 @@ function parseMilestone(input: unknown, partial = false): Partial<MilestoneInput
 export class GoalController {
   constructor(private readonly goalRepository: GoalRepository) {}
 
+  async handleReorder(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const body = objectBody(req.body);
+    const id = stringField(body, 'id', { required: true, max: 100 }) as string;
+    const targetId = stringField(body, 'targetId', { required: true, max: 100 }) as string;
+    const position = stringField(body, 'position', { required: true, max: 10 });
+    if (id === targetId || (position !== 'before' && position !== 'after'))
+      fail(400, 'invalid_order', 'Provide distinct goal IDs and a valid position.');
+    await this.goalRepository.reorder(req.userId, id, targetId, position as 'before' | 'after');
+    res.status(204).end();
+  }
+
   async handleList(req: AuthenticatedRequest, res: Response): Promise<void> {
     const { page, limit } = pagination(req);
     if (req.query.archived !== undefined && req.query.archived !== 'true' && req.query.archived !== 'false')

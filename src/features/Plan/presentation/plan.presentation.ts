@@ -10,6 +10,14 @@ export function createPlanRouter(controller: PlanController, authorize: RequestH
     '/milestones',
     asyncRoute((req, res) => controller.handleListAllPlanMilestones(req as AuthenticatedRequest, res))
   );
+  router.post(
+    '/milestones/reorder',
+    asyncRoute((req, res) => controller.handleReorderMilestone(req as AuthenticatedRequest, res))
+  );
+  router.post(
+    '/milestones/reorder-period',
+    asyncRoute((req, res) => controller.handleReorderMilestonePeriod(req as AuthenticatedRequest, res))
+  );
   router.get(
     '/plans',
     asyncRoute((req, res) => controller.handleListPlans(req as AuthenticatedRequest, res))

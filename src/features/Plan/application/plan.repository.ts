@@ -44,6 +44,13 @@ export abstract class PlanRepository {
   abstract reorderPlan(userId: string, id: string, targetId: string, position: 'before' | 'after'): Promise<void>;
   abstract listPlanMilestones(userId: string, planId: string): Promise<PlanMilestone[]>;
   abstract listAllPlanMilestones(userId: string): Promise<PlanMilestone[]>;
+  abstract reorderMilestone(userId: string, id: string, targetId: string, position: 'before' | 'after'): Promise<void>;
+  abstract reorderMilestonePeriod(
+    userId: string,
+    id: string,
+    targetId: string,
+    position: 'before' | 'after'
+  ): Promise<void>;
   abstract createPlanMilestone(userId: string, planId: string, input: PlanMilestoneInput): Promise<PlanMilestone>;
   abstract updatePlanMilestone(
     userId: string,

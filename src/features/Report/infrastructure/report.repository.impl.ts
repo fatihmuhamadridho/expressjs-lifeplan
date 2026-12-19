@@ -125,6 +125,7 @@ export class ReportRepositoryImpl extends ReportRepository {
           failedRate: items.length ? (failed / items.length) * 100 : null,
           successCount: completed,
           failedCount: failed,
+          totalCount: items.length,
         });
       }
       number += 1;

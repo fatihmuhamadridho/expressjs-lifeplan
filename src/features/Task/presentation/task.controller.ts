@@ -50,6 +50,17 @@ function pagination(req: Request) {
 export class TaskController {
   constructor(private readonly taskRepository: TaskRepository) {}
 
+  async handleReorder(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const body = objectBody(req.body);
+    const id = stringField(body, 'id', { required: true, max: 100 }) as string;
+    const targetId = stringField(body, 'targetId', { required: true, max: 100 }) as string;
+    const position = stringField(body, 'position', { required: true, max: 10 });
+    if (id === targetId || (position !== 'before' && position !== 'after'))
+      fail(400, 'invalid_order', 'Provide distinct task IDs and a valid position.');
+    await this.taskRepository.reorder(req.userId, id, targetId, position as 'before' | 'after');
+    res.status(204).end();
+  }
+
   async handleList(req: AuthenticatedRequest, res: Response): Promise<void> {
     const { page, limit } = pagination(req);
     const filters: { plan?: string; week?: string; weekId?: string; goalId?: string; order?: 'week-desc' } = {};

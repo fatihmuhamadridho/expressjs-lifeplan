@@ -99,6 +99,26 @@ export class PlanController {
   async handleListAllPlanMilestones(req: AuthenticatedRequest, res: Response): Promise<void> {
     res.json({ data: await this.planRepository.listAllPlanMilestones(req.userId) });
   }
+  async handleReorderMilestone(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const body = objectBody(req.body);
+    const id = stringField(body, 'id', { required: true, max: 100 }) as string;
+    const targetId = stringField(body, 'targetId', { required: true, max: 100 }) as string;
+    const position = stringField(body, 'position', { required: true, max: 10 });
+    if (id === targetId || (position !== 'before' && position !== 'after'))
+      fail(400, 'invalid_order', 'Provide distinct milestone IDs and a valid position.');
+    await this.planRepository.reorderMilestone(req.userId, id, targetId, position as 'before' | 'after');
+    res.status(204).end();
+  }
+  async handleReorderMilestonePeriod(req: AuthenticatedRequest, res: Response): Promise<void> {
+    const body = objectBody(req.body);
+    const id = stringField(body, 'id', { required: true, max: 100 }) as string;
+    const targetId = stringField(body, 'targetId', { required: true, max: 100 }) as string;
+    const position = stringField(body, 'position', { required: true, max: 10 });
+    if (id === targetId || (position !== 'before' && position !== 'after'))
+      fail(400, 'invalid_order', 'Provide distinct milestone IDs and a valid position.');
+    await this.planRepository.reorderMilestonePeriod(req.userId, id, targetId, position as 'before' | 'after');
+    res.status(204).end();
+  }
   async handleCreatePlanMilestone(req: AuthenticatedRequest, res: Response): Promise<void> {
     const input = parsePlanMilestone(req.body);
     const item = await this.planRepository.createPlanMilestone(req.userId, String(req.params.planId), {

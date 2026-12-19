@@ -25,6 +25,7 @@ export type Task = TaskInput & {
 export type TaskList = { data: Task[]; meta: { page: number; limit: number; totalItems: number; totalPages: number } };
 
 export abstract class TaskRepository {
+  abstract reorder(userId: string, id: string, targetId: string, position: 'before' | 'after'): Promise<void>;
   abstract list(
     userId: string,
     page: number,

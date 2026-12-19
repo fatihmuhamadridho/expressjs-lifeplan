@@ -20,6 +20,7 @@ export type WeeklyReport = {
   failedRate: number | null;
   successCount: number;
   failedCount: number;
+  totalCount: number;
 }[];
 
 export abstract class ReportRepository {

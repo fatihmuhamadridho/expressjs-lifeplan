@@ -14,6 +14,7 @@ import {
 
 type GoalDocument = Document & Omit<Goal, 'id'> & { _id: string; userId: string };
 type MilestoneDocument = Document & Omit<Milestone, 'id'> & { _id: string; userId: string; goalId: string };
+type GoalOrder = { _id: string; ids: string[]; version: number };
 
 function mapGoal(goal: GoalDocument): Goal {
   const { _id, userId: _owner, ...data } = goal;
@@ -44,20 +45,54 @@ export class GoalRepositoryImpl extends GoalRepository {
   }
 
   async list(userId: string, page: number, limit: number, archived?: boolean): Promise<GoalList> {
-    const filter = { userId, ...(archived !== undefined && { archived }) };
-    const [items, totalItems] = await Promise.all([
-      this.goals
-        .find(filter)
-        .sort({ createdAt: -1, _id: -1 })
-        .skip((page - 1) * limit)
-        .limit(limit)
-        .toArray(),
-      this.goals.countDocuments(filter),
-    ]);
+    const items = (await this.orderedGoals(userId)).filter(
+      (item) => archived === undefined || item.archived === archived
+    );
+    const totalItems = items.length;
     return {
-      data: await this.mapGoals(items),
+      data: await this.mapGoals(items.slice((page - 1) * limit, page * limit)),
       meta: { page, limit, totalItems, totalPages: Math.max(1, Math.ceil(totalItems / limit)) },
     };
+  }
+
+  private async orderedGoals(userId: string): Promise<GoalDocument[]> {
+    const [items, order] = await Promise.all([
+      this.goals.find({ userId }).sort({ createdAt: -1, _id: -1 }).toArray(),
+      this.database.collection<GoalOrder>('goal_orders').findOne({ _id: userId }),
+    ]);
+    if (!order) return items;
+    const ranks = new Map(order.ids.map((id, index) => [id, index]));
+    return items.sort((a, b) => (ranks.get(a._id) ?? -1) - (ranks.get(b._id) ?? -1));
+  }
+
+  async reorder(userId: string, id: string, targetId: string, position: 'before' | 'after'): Promise<void> {
+    const orders = this.database.collection<GoalOrder>('goal_orders');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const order = await orders.findOne({ _id: userId });
+      const items = await this.orderedGoals(userId);
+      const source = items.find((item) => item._id === id);
+      const target = items.find((item) => item._id === targetId);
+      if (!source || !target) throw new ApiError(404, 'goal_not_found', 'One or both goals were not found.');
+      if (source.archived !== target.archived)
+        throw new ApiError(400, 'invalid_order', 'Goals must belong to the same archive view.');
+      const ids = items.map((item) => item._id).filter((itemId) => itemId !== id);
+      ids.splice(ids.indexOf(targetId) + (position === 'after' ? 1 : 0), 0, id);
+      if (order) {
+        const result = await orders.updateOne(
+          { _id: userId, version: order.version },
+          { $set: { ids }, $inc: { version: 1 } }
+        );
+        if (result.modifiedCount) return;
+      } else {
+        try {
+          await orders.insertOne({ _id: userId, ids, version: 1 });
+          return;
+        } catch (error) {
+          if ((error as { code?: number }).code !== 11000) throw error;
+        }
+      }
+    }
+    throw new ApiError(409, 'order_conflict', 'Goal order changed. Please try again.');
   }
 
   async findById(userId: string, id: string): Promise<Goal | null> {
